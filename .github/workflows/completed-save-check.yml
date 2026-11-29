@@ -1,0 +1,28 @@
+name: Completed-save source check
+on:
+  push:
+    branches: [codex/pokemon-white2-audio-japanese-v103]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-save-tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fetch pinned PKHeX source
+        run: |
+          git clone --no-checkout https://github.com/kwsch/PKHeX.git "$RUNNER_TEMP/PKHeX"
+          git -C "$RUNNER_TEMP/PKHeX" checkout --detach 4d7d8c73fb18dbb01d1bc039ab7ac5956fe15b0d
+      - name: Compile the save enhancement tool
+        run: dotnet build tools/CompletedSave/CompletedSave.csproj -c Release -p:PKHeXSource="$RUNNER_TEMP/PKHeX"
+      - name: Check build scripts
+        run: |
+          python3 -m py_compile scripts/apply_overlay.py
+          bash -n scripts/build-android.sh
