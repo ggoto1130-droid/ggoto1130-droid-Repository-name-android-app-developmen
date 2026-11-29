@@ -319,7 +319,7 @@ def main() -> None:
         val marker = "pokemon_completed_save_" + "{expected_save_hash}"
         if (preferences.getBoolean(marker, false)) return
         val externalRoot = getExternalFilesDir(null) ?: throw IOException("セーブ領域を開けません")
-        val directory = File(externalRoot, "saves")
+        val directory = File(externalRoot, "saves/clear-profile-v1")
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("セーブ領域を作成できません")
         val target = File(directory, "Pokemon White 2.sav")
         val temporary = File(directory, "completed.sav.partial")
@@ -340,7 +340,12 @@ def main() -> None:
             }
             // Atomic replacement in the same filesystem; do not delete the original first.
             android.system.Os.rename(temporary.absolutePath, target.absolutePath)
-            preferences.edit().putBoolean("use_rom_dir", true).putBoolean(marker, true).commit()
+            if (!preferences.edit()
+                .putBoolean("use_rom_dir", false)
+                .putStringSet("sram_dir", setOf(android.net.Uri.fromFile(directory).toString()))
+                .putString("save_state_location", "save_dir")
+                .putBoolean(marker, true)
+                .commit()) throw IOException("セーブ設定の保存に失敗しました")
         } finally {
             temporary.delete()
         }
