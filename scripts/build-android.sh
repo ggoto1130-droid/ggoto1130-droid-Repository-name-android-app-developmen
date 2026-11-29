@@ -18,7 +18,7 @@ if [[ -z "${POKEMON_KEYSTORE:-}" || -z "${POKEMON_KEYSTORE_PASSWORD:-}" || -z "$
 fi
 
 # Never build a nominal release without all requested private inputs.
-: "${POKEMON_ROM_SHA256:?Japanese ROM hash required}"
+: "${POKEMON_ROM_SHA256:?English ROM hash required}"
 : "${POKEMON_COMPLETED_SAVE_PATH:?Verified completed save required}"
 : "${POKEMON_COMPLETED_SAVE_SHA256:?Completed save hash required}"
 [[ -x "$BUILD_TOOLS/apksigner" && -x "$BUILD_TOOLS/aapt2" ]] || { echo "Android SDK build-tools 36.0.0 required" >&2; exit 1; }
@@ -31,8 +31,8 @@ from pathlib import Path
 p = Path(os.environ["POKEMON_ROM_PATH"])
 with p.open("rb") as f:
     h = f.read(16)
-if h[12:16] != b"IRDJ":
-    raise SystemExit("Release requires the Japanese IRDJ game image.")
+if h[12:16] != b"IRDO":
+    raise SystemExit("Release requires the original English IRDO game image.")
 s = Path(os.environ["POKEMON_COMPLETED_SAVE_PATH"])
 if s.stat().st_size != 524288 or hashlib.sha256(s.read_bytes()).hexdigest() != os.environ["POKEMON_COMPLETED_SAVE_SHA256"].lower():
     raise SystemExit("Completed save size or hash mismatch.")
