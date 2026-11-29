@@ -77,6 +77,44 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Compile Japanese ROM and completed-save integration with synthetic inputs
+        run: |
+          # CI workspace only. The generated diagnostic cartridge contains no commercial game.
+          cp melonDS-android/app/src/main/assets/bundled/pokemon_white2.nds "$RUNNER_TEMP/jp-diagnostic.nds"
+          python3 - "$RUNNER_TEMP/jp-diagnostic.nds" "$RUNNER_TEMP/diagnostic.sav" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from importlib.util import spec_from_file_location, module_from_spec
+          spec = spec_from_file_location("render_test", "scripts/check-game-render.py")
+          mod = module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          with open(sys.argv[1], "r+b") as f:
+              header = bytearray(f.read(0x200))
+              header[12:16] = b"IRDJ"
+              header[0x15e:0x160] = mod.crc16(header[:0x15e]).to_bytes(2, "little")
+              f.seek(0)
+              f.write(header)
+          Path(sys.argv[2]).write_bytes(bytes(524288))
+          PY
+          git -C melonDS-android reset --hard 909647ba95ce903797e0112fedae570732bfd9cc
+          rm -f melonDS-android/app/src/main/assets/bundled/pokemon_white2.nds
+          MELONDS_SOURCE_DIR=melonDS-android \
+            POKEMON_ROM_PATH="$RUNNER_TEMP/jp-diagnostic.nds" \
+            POKEMON_ROM_SHA256="$(sha256sum "$RUNNER_TEMP/jp-diagnostic.nds" | cut -d' ' -f1)" \
+            POKEMON_COMPLETED_SAVE_PATH="$RUNNER_TEMP/diagnostic.sav" \
+            POKEMON_COMPLETED_SAVE_SHA256="$(sha256sum "$RUNNER_TEMP/diagnostic.sav" | cut -d' ' -f1)" \
+            python3 scripts/apply_overlay.py
+          (cd melonDS-android && bash ./gradlew :app:assembleGitHubProdDebug)
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("melonDS-android/app/build/outputs/apk/gitHubProd/debug/app-gitHub-prod-debug.apk") as z:
+              assert z.getinfo("assets/bundled/completed.sav").file_size == 524288
+              with z.open("assets/bundled/pokemon_white2.nds") as f:
+                  assert f.read(16)[12:16] == b"IRDJ"
+          print("PASS: Japanese-ROM and save-seeding Kotlin path compiled with synthetic inputs.")
+          PY
+
   check-launcher:
     needs: compile-overlay
     runs-on: ubuntu-latest
