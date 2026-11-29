@@ -24,7 +24,7 @@ git -C "$UPSTREAM_DIR" submodule update --init --recursive
 
 MELONDS_SOURCE_DIR="$UPSTREAM_DIR" python3 "$REPOSITORY_ROOT/scripts/apply_overlay.py"
 
-POKEMON_KEYSTORE="$POKEMON_KEYSTORE" \
+UPSTREAM_DIR="$UPSTREAM_DIR" POKEMON_KEYSTORE="$POKEMON_KEYSTORE" \
 POKEMON_KEYSTORE_PASSWORD="$POKEMON_KEYSTORE_PASSWORD" \
 POKEMON_KEY_ALIAS="$POKEMON_KEY_ALIAS" \
 POKEMON_KEY_PASSWORD="$POKEMON_KEY_PASSWORD" \
@@ -35,7 +35,7 @@ from pathlib import Path
 def prop(value: str) -> str:
     return value.replace("\\", "\\\\").replace(":", "\\:").replace("=", "\\=")
 
-path = Path("local.properties")
+path = Path(os.environ["UPSTREAM_DIR"]) / "local.properties"
 path.write_text(
     "\n".join((
         f"MELONDS_KEYSTORE={prop(os.environ['POKEMON_KEYSTORE'])}",
@@ -51,7 +51,7 @@ PY
 cd "$UPSTREAM_DIR"
 bash ./gradlew :app:assembleGitHubProdRelease
 
-APK_PATH="$UPSTREAM_DIR/app/build/outputs/apk/gitHubProd/release/app-gitHubProd-release.apk"
+APK_PATH="$(find "$UPSTREAM_DIR/app/build/outputs/apk" -type f -path "*/release/*.apk" ! -name "*unsigned*" | head -n 1)"
 if [[ ! -s "$APK_PATH" ]]; then
   echo "Gradle did not create the expected release APK: $APK_PATH" >&2
   exit 1
