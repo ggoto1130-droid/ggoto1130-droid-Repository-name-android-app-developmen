@@ -34,18 +34,14 @@ jobs:
           python3 -m py_compile scripts/apply_overlay.py
           bash -n scripts/build-android.sh
 
-      - name: Validate and enhance public English White 2 save
+      - name: Reject incomplete real English White 2 save
         run: |
           git clone --no-checkout https://github.com/Xieon/XFork_ProjectCompleteDexSaves.git "$RUNNER_TEMP/public-save-source"
-          git -C "$RUNNER_TEMP/public-save-source" show '4e4dbb57c9d3669c4c9ac71a9f6ec4aef3a80b4a:Gen 5 - Pokemon White 2 (ENG).sav' > "$RUNNER_TEMP/clear-seed.sav"
-          test "$(git hash-object "$RUNNER_TEMP/clear-seed.sav")" = d45ef8a006f46bb4732c9c120fc5511cdaeb3968
-          mkdir -p save-output
-          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/clear-seed.sav" save-output/Pokemon-White2-649-Shiny-6V-Lv99.sav
-          sha256sum save-output/*.sav > save-output/SHA256SUMS.txt
-          printf '%s\n' 'Public Project Complete Dex Saves seed; main-story completion minimum checks and 649-species serialization verified by tool. In-game loading and all postgame events not independently verified. Offline modified save only.' > save-output/README.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: white2-english-enhanced-save
-          path: save-output/
-          if-no-files-found: error
-          retention-days: 14
+          git -C "$RUNNER_TEMP/public-save-source" show '4e4dbb57c9d3669c4c9ac71a9f6ec4aef3a80b4a:Gen 5 - Pokemon White 2 (ENG).sav' > "$RUNNER_TEMP/incomplete-seed.sav"
+          test "$(git hash-object "$RUNNER_TEMP/incomplete-seed.sav")" = d45ef8a006f46bb4732c9c120fc5511cdaeb3968
+          if dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/incomplete-seed.sav" "$RUNNER_TEMP/rejected-output.sav" > "$RUNNER_TEMP/reject.log" 2>&1; then
+            echo "FAIL: incomplete save accepted"; exit 1
+          fi
+          grep -F 'Seed must already have all badges and a Hall of Fame record.' "$RUNNER_TEMP/reject.log"
+          test ! -e "$RUNNER_TEMP/rejected-output.sav"
+          echo "PASS: incomplete real-world save rejected."
