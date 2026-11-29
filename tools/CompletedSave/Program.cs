@@ -6,6 +6,24 @@ using System.Linq;
 using System.Security.Cryptography;
 using PKHeX.Core;
 
+// Synthetic fixture for CI only: it is not an actual playable or completed save.
+if (args.Length == 2 && args[0] == "--synthetic-test-seed")
+{
+    if (File.Exists(args[1])) throw new IOException("Fixture already exists.");
+    var fixture = new SAV5B2W2
+    {
+        Version = GameVersion.W2,
+        Language = (int)LanguageID.Japanese,
+        OT = "テスト",
+        TID16 = 12345,
+        SID16 = 54321,
+        SecondsToFame = 1,
+    };
+    fixture.Misc.Badges = 255;
+    File.WriteAllBytes(args[1], fixture.Write().ToArray());
+    return;
+}
+
 if (args.Length != 2)
     throw new ArgumentException("Usage: completed Japanese W2 seed.sav output.sav");
 string input = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
