@@ -62,3 +62,60 @@ jobs:
           path: save-output/
           if-no-files-found: error
           retention-days: 14
+
+  build-seeded-overlay:
+    needs: build-save-tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: white2-verified-postgame-save
+          path: save-output
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+      - name: Install Android build components
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108' 'cmake;3.22.1'
+      - name: Check out pinned melonDS source
+        run: |
+          git clone --recurse-submodules https://github.com/rafaelvcaetano/melonDS-android.git melonDS-android
+          git -C melonDS-android checkout --detach 909647ba95ce903797e0112fedae570732bfd9cc
+          git -C melonDS-android submodule update --init --recursive
+      - name: Compile private-package installer without commercial ROM
+        env:
+          MELONDS_SOURCE_DIR: melonDS-android
+          ALLOW_MISSING_ROM: '1'
+          POKEMON_PRIVATE_RELEASE: '1'
+        run: |
+          export POKEMON_COMPLETED_SAVE_PATH="$GITHUB_WORKSPACE/save-output/completed.sav"
+          export POKEMON_COMPLETED_SAVE_SHA256="$(sha256sum "$POKEMON_COMPLETED_SAVE_PATH" | cut -d' ' -f1)"
+          python3 scripts/apply_overlay.py
+          (cd melonDS-android && bash ./gradlew :app:assembleGitHubProdDebug)
+          mkdir -p seeded-output
+          cp melonDS-android/app/build/outputs/apk/gitHubProd/debug/app-gitHub-prod-debug.apk seeded-output/seeded-source-only.apk
+          python3 - <<'PY'
+          import os, hashlib, zipfile
+          with zipfile.ZipFile("seeded-output/seeded-source-only.apk") as z:
+              assert z.testzip() is None
+              assert "assets/bundled/pokemon_white2.nds" not in z.namelist()
+              assert hashlib.sha256(z.read("assets/bundled/completed.sav")).hexdigest() == os.environ["POKEMON_COMPLETED_SAVE_SHA256"]
+              assert any(n.startswith("lib/arm64-v8a/") for n in z.namelist())
+              assert not any(n.startswith("lib/x86_64/") for n in z.namelist())
+          PY
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging seeded-output/seeded-source-only.apk | grep "^package: name='org.syun.pokemonw2.audiofixed' versionCode='6' versionName='1.0.5 GH'"
+          sha256sum seeded-output/seeded-source-only.apk > seeded-output/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: white2-v105-seeded-source-only
+          path: seeded-output/
+          if-no-files-found: error
+          retention-days: 14
