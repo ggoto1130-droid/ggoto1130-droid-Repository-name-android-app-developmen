@@ -2,6 +2,8 @@ name: Completed-save source check
 on:
   push:
     branches: [codex/pokemon-white2-audio-japanese-v103]
+  pull_request:
+    branches: [codex/pokemon-white2-standalone]
   workflow_dispatch:
 permissions:
   contents: read
