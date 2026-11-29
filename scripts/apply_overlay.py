@@ -75,9 +75,13 @@ def main() -> None:
         output.write("\n")
 
     gradle = app_gradle.read_text(encoding="utf-8")
-    gradle, changed_id = re.subn(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "org.syun.pokemonw2.standalone"', gradle, count=1)
-    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 4', gradle, count=1)
-    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.3"', gradle, count=1)
+    # Keep the test namespace for existing CI upgrade fixtures. The user's
+    # installed AudioFix APK has its own permanent package and signing key.
+    release_build = os.environ.get("POKEMON_PRIVATE_RELEASE") == "1"
+    package_id = "org.syun.pokemonw2.audiofixed" if release_build else "org.syun.pokemonw2.standalone"
+    gradle, changed_id = re.subn(r'applicationId\s*=\s*"[^"]+"', f'applicationId = "{package_id}"', gradle, count=1)
+    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 5', gradle, count=1)
+    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.4"', gradle, count=1)
     gradle, changed_debug_suffix = re.subn(r'(?m)^\s+applicationIdSuffix\s*=\s*"\.dev"\s*\n', '', gradle, count=1)
     # Source-only CI runs on x86_64 virtual Android devices. Keep ARM64-only
     # release builds for the physical Pixel 8 and never mix QA and private assets.
@@ -222,6 +226,11 @@ def main() -> None:
     }""",
     )
     launcher_path = "app/src/main/java/org/syun/pokemonw2/StandaloneLauncherActivity.kt"
+    # On the physical ARM64 device use the CPU recompiler; keep the software
+    # renderer because the previous simultaneous OpenGL/JIT change black-screened.
+    replace_once(launcher_path, '.putBoolean("enable_jit", false)',
+                 '.putBoolean("enable_jit", android.os.Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a")')
+    replace_once(launcher_path, '"pokemon_standalone_compatibility_v2"', '"pokemon_standalone_compatibility_v3"')
     replace_once(
         launcher_path,
         "        applyLaunchDefaults()",
