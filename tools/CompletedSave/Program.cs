@@ -13,8 +13,8 @@ if (args.Length == 2 && args[0] == "--synthetic-test-seed")
     var fixture = new SAV5B2W2
     {
         Version = GameVersion.W2,
-        Language = (int)LanguageID.Japanese,
-        OT = "テスト",
+        Language = (int)LanguageID.English,
+        OT = "TEST",
         TID16 = 12345,
         SID16 = 54321,
         SecondsToFame = 1,
@@ -25,7 +25,7 @@ if (args.Length == 2 && args[0] == "--synthetic-test-seed")
 }
 
 if (args.Length != 2)
-    throw new ArgumentException("Usage: completed Japanese W2 seed.sav output.sav");
+    throw new ArgumentException("Usage: completed English W2 seed.sav output.sav");
 string input = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
 if (input == output || File.Exists(output))
     throw new IOException("Choose a new output file; input is never modified.");
@@ -33,8 +33,8 @@ byte[] bytes = File.ReadAllBytes(input);
 if (bytes.Length != 524288)
     throw new InvalidDataException("Expected a 512 KiB raw Gen 5 save.");
 var sav = new SAV5B2W2(bytes);
-if (!sav.ChecksumsValid || sav.Version != GameVersion.W2 || sav.Language != (int)LanguageID.Japanese)
-    throw new InvalidDataException("Expected an intact Japanese White 2 save.");
+if (!sav.ChecksumsValid || sav.Version != GameVersion.W2 || sav.Language != (int)LanguageID.English)
+    throw new InvalidDataException("Expected an intact English White 2 save.");
 if (sav.Misc.Badges != 255 || sav.SecondsToFame == 0)
     throw new InvalidDataException("Seed must already have all badges and a Hall of Fame record.");
 // Preserve map position, party, story flags, trainer and event state of the seed.
@@ -54,7 +54,7 @@ for (ushort species = 1; species <= 649; species++)
     {
         Species = species,
         Version = GameVersion.W2,
-        Language = (int)LanguageID.Japanese,
+        Language = (int)LanguageID.English,
         ID32 = sav.ID32,
         OriginalTrainerName = sav.OT,
         OriginalTrainerGender = sav.Gender,
@@ -87,7 +87,7 @@ for (ushort species = 1; species <= 649; species++)
     if (!pk.IsShiny || pk.IVTotal != 186 || pk.CurrentLevel != 99 || !pk.Valid)
         throw new InvalidDataException($"Generation failed for species {species}.");
     sav.SetBoxSlotAtIndex(pk, species - 1);
-    sav.Zukan.GiveAll(species, true, true, LanguageID.Japanese, false);
+    sav.Zukan.GiveAll(species, true, true, LanguageID.English, false);
 }
 for (int i = 649; i < sav.BoxCount * sav.BoxSlotCount; i++)
     sav.SetBoxSlotAtIndex(new PK5(), i);
