@@ -269,6 +269,63 @@ def main() -> None:
         asset_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rom, asset_target)
         print("Added user-provided game image to this private build workspace.")
+        # A private, independently verified clear-save is optional. Never upload it
+        # to this public source repository and never install an unverified seed.
+        save_path = os.environ.get("POKEMON_COMPLETED_SAVE_PATH")
+        if save_path:
+            save = Path(save_path)
+            expected_save_hash = os.environ.get("POKEMON_COMPLETED_SAVE_SHA256", "").lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_save_hash):
+                raise SystemExit("Set POKEMON_COMPLETED_SAVE_SHA256 to the verified save hash")
+            if not save.is_file() or save.stat().st_size != 524_288:
+                raise SystemExit("White 2 raw save must be exactly 524288 bytes")
+            if hashlib.sha256(save.read_bytes()).hexdigest() != expected_save_hash:
+                raise SystemExit("Completed save SHA-256 mismatch")
+            shutil.copy2(save, asset_target.parent / "completed.sav")
+            # The launcher has no access to the user's other apps. Use the exact
+            # same app-private external directory and filename as melonDS.
+            replace_once(
+                launcher_path,
+                "withContext(Dispatchers.IO) { ensureGameImage() }",
+                "withContext(Dispatchers.IO) { ensureGameImage(); installCompletedSave() }",
+            )
+            replace_once(
+                launcher_path,
+                "    private fun hasValidHeader(file: File): Boolean = try {",
+                """    private fun installCompletedSave() {
+        val preferences = PreferenceManager.getDefaultSharedPreferences(this)
+        val marker = "pokemon_completed_save_" + "{expected_save_hash}"
+        if (preferences.getBoolean(marker, false)) return
+        val externalRoot = getExternalFilesDir(null) ?: throw IOException("セーブ領域を開けません")
+        val directory = File(externalRoot, "saves")
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("セーブ領域を作成できません")
+        val target = File(directory, "Pokemon White 2.sav")
+        val temporary = File(directory, "completed.sav.partial")
+        try {
+            assets.open("bundled/completed.sav").use { input ->
+                FileOutputStream(temporary).use { output ->
+                    input.copyTo(output)
+                    output.fd.sync()
+                }
+            }
+            if (temporary.length() != 524288L || sha256(temporary) != "{expected_save_hash}") {
+                throw IOException("セーブデータの検証に失敗しました")
+            }
+            if (target.isFile && sha256(target) != "{expected_save_hash}") {
+                val backup = File(directory, "Pokemon White 2.pre-update-" + System.currentTimeMillis() + ".sav")
+                target.copyTo(backup, overwrite = false)
+                if (sha256(backup) != sha256(target)) throw IOException("セーブのバックアップに失敗しました")
+            }
+            // Atomic replacement in the same filesystem; do not delete the original first.
+            android.system.Os.rename(temporary.absolutePath, target.absolutePath)
+            preferences.edit().putBoolean("use_rom_dir", true).putBoolean(marker, true).commit()
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun hasValidHeader(file: File): Boolean = try {""".replace("{expected_save_hash}", expected_save_hash),
+            )
     elif os.environ.get("ALLOW_MISSING_ROM") == "1":
         print("Building a source-check APK without a game image; it is not playable.")
     else:
