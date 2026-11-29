@@ -76,8 +76,8 @@ def main() -> None:
 
     gradle = app_gradle.read_text(encoding="utf-8")
     gradle, changed_id = re.subn(r'applicationId\s*=\s*"[^"]+"', 'applicationId = "org.syun.pokemonw2.standalone"', gradle, count=1)
-    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 3', gradle, count=1)
-    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.2"', gradle, count=1)
+    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 4', gradle, count=1)
+    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.3"', gradle, count=1)
     gradle, changed_debug_suffix = re.subn(r'(?m)^\s+applicationIdSuffix\s*=\s*"\.dev"\s*\n', '', gradle, count=1)
     gradle, changed_abis = re.subn(
         r'abiFilters\.addAll\(listOf\("arm64-v8a", "x86_64"\)\)',
@@ -165,25 +165,106 @@ def main() -> None:
     source_target = UPSTREAM / "app/src/main/java/org/syun/pokemonw2"
     shutil.copytree(source_overlay, source_target, dirs_exist_ok=True)
 
+    # Restore the real audio latency preference, disabled in the pinned core.
+    def replace_once(relative_path: str, old: str, new: str) -> None:
+        target = UPSTREAM / relative_path
+        text = target.read_text(encoding="utf-8")
+        if text.count(old) != 1:
+            raise SystemExit(f"Unexpected source in {relative_path}: {old!r}")
+        target.write_text(text.replace(old, new), encoding="utf-8")
+
+    replace_once(
+        "app/src/main/java/me/magnum/melonds/impl/SharedPreferencesSettingsRepository.kt",
+        "audioLatency = AudioLatency.LOW,",
+        "audioLatency = getAudioLatency(),",
+    )
+    replace_once(
+        "app/src/main/res/values/feature_switches.xml",
+        '<bool name="settings_audio_latency_enabled">false</bool>',
+        '<bool name="settings_audio_latency_enabled">true</bool>',
+    )
+    replace_once(
+        "app/src/main/cpp/MelonDSAudio.cpp",
+        """        audioStream->setPerformanceHintEnabled(true);
+        audioStream->setBufferSizeInFrames(std::min(audioStream->getBufferCapacityInFrames(), 2048));
+        if (result != oboe::Result::OK) {""",
+        """        if (result == oboe::Result::OK && audioStream) {
+            audioStream->setPerformanceHintEnabled(true);
+            audioStream->setBufferSizeInFrames(std::min(audioStream->getBufferCapacityInFrames(), 4096));
+        } else {
+            audioStream = nullptr;""",
+    )
+    # Prevent uninitialized or stale sample tails; fade shortages to silence.
+    replace_once(
+        "app/src/main/cpp/OboeCallback.cpp",
+        """    if (num_in < len_in)
+    {
+        int last = num_in - 1;
+
+        for (int i = num_in; i < len_in; i++)
+            ((u32*)audioData)[i] = ((u32*)audioData)[last];
+    }""",
+        """    if (num_in < len)
+    {
+        s16* samples = static_cast<s16*>(audioData);
+        const s32 left = samples[(num_in - 1) * 2];
+        const s32 right = samples[(num_in - 1) * 2 + 1];
+        const int fade = std::min(64, len - num_in);
+        for (int i = num_in; i < len; ++i) {
+            const int remain = std::max(0, fade - (i - num_in) - 1);
+            samples[i * 2] = static_cast<s16>(left * remain / fade);
+            samples[i * 2 + 1] = static_cast<s16>(right * remain / fade);
+        }
+    }""",
+    )
+    launcher_path = "app/src/main/java/org/syun/pokemonw2/StandaloneLauncherActivity.kt"
+    replace_once(
+        launcher_path,
+        "        applyLaunchDefaults()",
+        """        applyLaunchDefaults()
+        val audioPrefs = PreferenceManager.getDefaultSharedPreferences(this)
+        if (!audioPrefs.getBoolean("pokemon_audio_profile_v3", false)) {
+            audioPrefs.edit()
+                .putString("audio_latency", "medium")
+                .putString("audio_interpolation", "linear")
+                .putInt("volume", 192)
+                .putBoolean("pokemon_audio_profile_v3", true)
+                .commit()
+        }""",
+    )
+
     rom_path = os.environ.get("POKEMON_ROM_PATH")
     if rom_path:
         rom = Path(rom_path)
         if not rom.is_file():
             raise SystemExit(f"POKEMON_ROM_PATH does not exist: {rom}")
         expected_size = 536_870_912
-        expected_hash = "3b3f91fe0e4cc323ea73a1d6242fa04b255d98c4e44971594624bad919713a7b"
+        original_hash = "3b3f91fe0e4cc323ea73a1d6242fa04b255d98c4e44971594624bad919713a7b"
+        expected_hash = os.environ.get("POKEMON_ROM_SHA256", original_hash).lower()
+        if not re.fullmatch(r"[a-f0-9]{64}", expected_hash):
+            raise SystemExit("Invalid POKEMON_ROM_SHA256")
         if rom.stat().st_size != expected_size:
             raise SystemExit(f"The NDS image must be {expected_size} bytes")
         digest = hashlib.sha256()
         with rom.open("rb") as source:
             header = source.read(16)
-            if header[:10] != b"POKEMON W2" or header[12:16] != b"IRDO":
-                raise SystemExit("The NDS image is not Pokémon White 2 (IRDO)")
+            game_code = header[12:16]
+            if header[:10] != b"POKEMON W2" or game_code not in (b"IRDO", b"IRDJ"):
+                raise SystemExit("The NDS image is not supported Pokémon White 2 (IRDO/IRDJ)")
+            if game_code == b"IRDJ" and "POKEMON_ROM_SHA256" not in os.environ:
+                raise SystemExit("Japanese ROM requires an independently verified POKEMON_ROM_SHA256")
             source.seek(0)
             for chunk in iter(lambda: source.read(1024 * 1024), b""):
                 digest.update(chunk)
         if digest.hexdigest() != expected_hash:
             raise SystemExit("The NDS image SHA-256 does not match the verified build input")
+        if game_code == b"IRDJ":
+            replace_once(launcher_path, '== "IRDO"', '== "IRDJ"')
+            replace_once(launcher_path, original_hash, expected_hash)
+            # Separate cache marker ensures a region change never reuses a stale ROM.
+            replace_once(launcher_path, '"pokemon_w2_image_verified_v1"', '"pokemon_w2_image_verified_jp_v1"')
+        elif expected_hash != original_hash:
+            raise SystemExit("Only the verified original English image is supported")
         asset_target = UPSTREAM / "app/src/main/assets/bundled/pokemon_white2.nds"
         asset_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rom, asset_target)
