@@ -45,3 +45,20 @@ jobs:
           grep -F 'Seed must already have all badges and a Hall of Fame record.' "$RUNNER_TEMP/reject.log"
           test ! -e "$RUNNER_TEMP/rejected-output.sav"
           echo "PASS: incomplete real-world save rejected."
+
+      - name: Enhance verified real postgame English White 2 save
+        run: |
+          git clone --no-checkout https://github.com/goofwear/ProjectCompleteDexSaves.git "$RUNNER_TEMP/postgame-source"
+          git -C "$RUNNER_TEMP/postgame-source" show 'ac7b1f87636a7acb4b9226d6f084657d0193a65c:Gen 5 - B2W2 Project 649.sav' > "$RUNNER_TEMP/postgame-seed.sav"
+          test "$(git hash-object "$RUNNER_TEMP/postgame-seed.sav")" = 5d043160d2f641abfd4042f34c597cdd48ec6f01
+          mkdir -p save-output
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/postgame-seed.sav" save-output/completed.sav
+          test "$(stat -c %s save-output/completed.sav)" = 524288
+          sha256sum save-output/completed.sav > save-output/SHA256SUMS.txt
+          printf '%s\n' 'Seed: goofwear/ProjectCompleteDexSaves commit ac7b1f87636a7acb4b9226d6f084657d0193a65c, Gen 5 - B2W2 Project 649.sav; English White 2, all 8 badges, Hall of Fame recorded, checksums valid. 649 shiny 6V level 99 species validated by generator. All optional postgame events and in-game load still require testing. Offline modified save only.' > save-output/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: white2-verified-postgame-save
+          path: save-output/
+          if-no-files-found: error
+          retention-days: 14
