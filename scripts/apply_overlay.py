@@ -79,9 +79,13 @@ def main() -> None:
     gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 4', gradle, count=1)
     gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.3"', gradle, count=1)
     gradle, changed_debug_suffix = re.subn(r'(?m)^\s+applicationIdSuffix\s*=\s*"\.dev"\s*\n', '', gradle, count=1)
+    # Source-only CI runs on x86_64 virtual Android devices. Keep ARM64-only
+    # release builds for the physical Pixel 8 and never mix QA and private assets.
+    qa_build = os.environ.get("ALLOW_MISSING_ROM") == "1" and not os.environ.get("POKEMON_ROM_PATH")
+    abi_filter = 'abiFilters.addAll(listOf("arm64-v8a", "x86_64"))' if qa_build else 'abiFilters.add("arm64-v8a")'
     gradle, changed_abis = re.subn(
         r'abiFilters\.addAll\(listOf\("arm64-v8a", "x86_64"\)\)',
-        'abiFilters.add("arm64-v8a")',
+        abi_filter,
         gradle,
         count=1,
     )
