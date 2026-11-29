@@ -1,0 +1,54 @@
+name: Japanese localization reference data
+on:
+  push:
+    branches: [codex/pokemon-white2-audio-japanese-v103]
+    paths: ['.github/workflows/japanese-reference-data.yml']
+  pull_request:
+    branches: [codex/pokemon-white2-standalone]
+    paths: ['.github/workflows/japanese-reference-data.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect pinned public reference tables
+        run: |
+          mkdir -p data
+          python3 - <<'PY'
+          import csv, urllib.request, json, io, re, unicodedata
+          base='https://raw.githubusercontent.com/PokeAPI/pokeapi/de6760be38b60a3024f1d9054330ff265f0dc619/data/v2/csv/'
+          out={}
+          for name in ['move_names','ability_names','item_names','nature_names','move_flavor_text','ability_flavor_text','item_flavor_text','pokemon_species_flavor_text','pokemon_species_names','location_names','versions']:
+              with urllib.request.urlopen(base+name+'.csv', timeout=45) as r:
+                  reader=csv.DictReader(io.StringIO(r.read().decode('utf-8-sig')))
+                  rows=list(reader)
+              print(name, len(rows), reader.fieldnames)
+              if name=='versions':
+                  out[name]=[row for row in rows if row['identifier']=='white-2']
+              elif name.endswith('_flavor_text'):
+                  key=reader.fieldnames[0]
+                  ver='version_id' if name=='pokemon_species_flavor_text' else 'version_group_id'
+                  target='22' if ver=='version_id' else '14'
+                  def norm(v):
+                      return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC',v).replace('’',"'")).strip().lower()
+                  eng={(row[key],row[ver]):row['flavor_text'] for row in rows if row['language_id']=='9'}
+                  ja={(row[key],row[ver]):row['flavor_text'] for row in rows if row['language_id']=='1'}
+                  matches={}
+                  for (idx,version),english in eng.items():
+                      if version != target: continue
+                      candidates=[(v,j) for (i,v),j in ja.items() if i==idx and norm(eng.get((i,v),''))==norm(english)]
+                      if candidates:
+                          v,j=min(candidates,key=lambda p:abs(int(p[0])-int(target)))
+                          matches[idx]={'id':idx,'english':english,'japanese':j,'source_version':v}
+                  out[name]=list(matches.values())
+              else:
+                  out[name]=[row for row in rows if row.get('local_language_id',row.get('language_id')) in ('1','9') and (not row.get('version_group_id') or row['version_group_id']=='14') and (not row.get('version_id') or row['version_id']=='22')]
+          with open('data/reference.json','w') as f:json.dump(out,f,ensure_ascii=False)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: japanese-reference-data
+          path: data/reference.json
+          retention-days: 3

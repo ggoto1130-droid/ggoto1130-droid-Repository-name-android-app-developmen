@@ -1,0 +1,71 @@
+name: ARM64 optimized native performance build
+on:
+  push:
+    branches: [codex/pokemon-white2-audio-japanese-v103]
+    paths: ['.github/workflows/native-optimized.yml']
+  pull_request:
+    branches: [codex/pokemon-white2-standalone]
+    paths: ['.github/workflows/native-optimized.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108' 'cmake;3.22.1'
+      - run: |
+          git clone --recurse-submodules https://github.com/rafaelvcaetano/melonDS-android.git melonDS-android
+          git -C melonDS-android checkout --detach 909647ba95ce903797e0112fedae570732bfd9cc
+          git -C melonDS-android submodule update --init --recursive
+      - name: Apply performance overlay, no game or save
+        env:
+          MELONDS_SOURCE_DIR: melonDS-android
+          ALLOW_MISSING_ROM: '1'
+          POKEMON_PRIVATE_RELEASE: '1'
+        run: |
+          python3 scripts/apply_overlay.py
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('melonDS-android/app/src/main/cpp/MelonDSAudio.cpp')
+          s=p.read_text().replace('getBufferCapacityInFrames(), 4096','getBufferCapacityInFrames(), 8192')
+          p.write_text(s)
+          p=Path('melonDS-android/app/src/main/cpp/OboeCallback.cpp')
+          s=p.read_text().replace('std::min(64, len - num_in)','std::min(256, len - num_in)')
+          p.write_text(s)
+          PY
+      - name: Build optimized release native library
+        run: |
+          cd melonDS-android
+          bash ./gradlew :app:assembleGitHubProdRelease
+      - name: Extract native ABI set only
+        run: |
+          mkdir -p native-output
+          python3 - <<'PY'
+          import zipfile, pathlib, hashlib
+          candidates=list(pathlib.Path('melonDS-android/app/build/outputs/apk/gitHubProd/release').glob('*.apk'))
+          assert len(candidates)==1, candidates
+          with zipfile.ZipFile(candidates[0]) as z:
+              for n in z.namelist():
+                  if n.startswith('lib/arm64-v8a/') and n.endswith('.so'):
+                      z.extract(n,'native-output')
+          assert pathlib.Path('native-output/lib/arm64-v8a/libmelonDS-android-frontend.so').is_file()
+          PY
+          find native-output -type f -name '*.so' -exec sha256sum {} \; > native-output/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: white2-arm64-optimized-native
+          path: native-output/
+          retention-days: 14

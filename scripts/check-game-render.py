@@ -114,10 +114,29 @@ def verify(previous, black_screen_release, candidate):
     def call(*args, **kwargs):
         return subprocess.run([adb, *args], check=True, timeout=120, **kwargs)
     def start(tolerate_crash=False):
-        subprocess.run([adb, "shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                        "-c", "android.intent.category.LAUNCHER", "-n",
-                        f"{PACKAGE}/org.syun.pokemonw2.StandaloneLauncherActivity"],
-                       check=not tolerate_crash, timeout=90)
+        # Do not use am start -W: the intentionally crashing old launcher
+        # may never report a drawn window, especially on API 30. Verify the
+        # crash or actual frame independently below, rather than am's wait.
+        call("shell", "logcat", "-b", "crash", "-c")
+        try:
+            result = subprocess.run([adb, "shell", "am", "start", "-a", "android.intent.action.MAIN",
+                                     "-c", "android.intent.category.LAUNCHER", "-n",
+                                     f"{PACKAGE}/org.syun.pokemonw2.StandaloneLauncherActivity"],
+                                    capture_output=True, text=True, timeout=60)
+            print(result.stdout, result.stderr, flush=True)
+            if not tolerate_crash and (result.returncode != 0 or "Error:" in result.stdout):
+                raise RuntimeError("Activity launch request failed")
+        except (subprocess.TimeoutExpired, RuntimeError):
+            for name, arguments in (
+                ("launch-logcat.txt", ("logcat", "-d")),
+                ("launch-activity.txt", ("shell", "dumpsys", "activity", "activities")),
+                ("launch-screen.png", ("exec-out", "screencap", "-p")),
+            ):
+                try:
+                    (evidence / name).write_bytes(subprocess.run([adb, *arguments], capture_output=True, timeout=15).stdout)
+                except subprocess.TimeoutExpired:
+                    pass
+            raise
     call("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
     call("install", "-r", str(previous))
     call("shell", "logcat", "-b", "crash", "-c")

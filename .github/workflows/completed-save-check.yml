@@ -1,0 +1,121 @@
+name: Completed-save source check
+on:
+  push:
+    branches: [codex/pokemon-white2-audio-japanese-v103]
+  pull_request:
+    branches: [codex/pokemon-white2-standalone]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-save-tool:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fetch pinned PKHeX source
+        run: |
+          git clone --no-checkout https://github.com/kwsch/PKHeX.git "$RUNNER_TEMP/PKHeX"
+          git -C "$RUNNER_TEMP/PKHeX" checkout --detach 4d7d8c73fb18dbb01d1bc039ab7ac5956fe15b0d
+      - name: Compile the save enhancement tool
+        run: dotnet build tools/CompletedSave/CompletedSave.csproj -c Release -p:PKHeXSource="$RUNNER_TEMP/PKHeX"
+      - name: Exercise 649-species save serialization (synthetic test only)
+        run: |
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- --synthetic-test-seed "$RUNNER_TEMP/test-seed.sav"
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/test-seed.sav" "$RUNNER_TEMP/test-output.sav"
+          test "$(stat -c %s "$RUNNER_TEMP/test-output.sav")" = 524288
+      - name: Check build scripts
+        run: |
+          python3 -m py_compile scripts/apply_overlay.py
+          bash -n scripts/build-android.sh
+
+      - name: Reject incomplete real English White 2 save
+        run: |
+          git clone --no-checkout https://github.com/Xieon/XFork_ProjectCompleteDexSaves.git "$RUNNER_TEMP/public-save-source"
+          git -C "$RUNNER_TEMP/public-save-source" show '4e4dbb57c9d3669c4c9ac71a9f6ec4aef3a80b4a:Gen 5 - Pokemon White 2 (ENG).sav' > "$RUNNER_TEMP/incomplete-seed.sav"
+          test "$(git hash-object "$RUNNER_TEMP/incomplete-seed.sav")" = d45ef8a006f46bb4732c9c120fc5511cdaeb3968
+          if dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/incomplete-seed.sav" "$RUNNER_TEMP/rejected-output.sav" > "$RUNNER_TEMP/reject.log" 2>&1; then
+            echo "FAIL: incomplete save accepted"; exit 1
+          fi
+          grep -F 'Seed must already have all badges and a Hall of Fame record.' "$RUNNER_TEMP/reject.log"
+          test ! -e "$RUNNER_TEMP/rejected-output.sav"
+          echo "PASS: incomplete real-world save rejected."
+
+      - name: Enhance verified real postgame English White 2 save
+        run: |
+          git clone --no-checkout https://github.com/goofwear/ProjectCompleteDexSaves.git "$RUNNER_TEMP/postgame-source"
+          git -C "$RUNNER_TEMP/postgame-source" show 'ac7b1f87636a7acb4b9226d6f084657d0193a65c:Gen 5 - B2W2 Project 649.sav' > "$RUNNER_TEMP/postgame-seed.sav"
+          test "$(git hash-object "$RUNNER_TEMP/postgame-seed.sav")" = 5d043160d2f641abfd4042f34c597cdd48ec6f01
+          mkdir -p save-output
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/postgame-seed.sav" save-output/completed.sav
+          test "$(stat -c %s save-output/completed.sav)" = 524288
+          sha256sum save-output/completed.sav > save-output/SHA256SUMS.txt
+          printf '%s\n' 'Seed: goofwear/ProjectCompleteDexSaves commit ac7b1f87636a7acb4b9226d6f084657d0193a65c, Gen 5 - B2W2 Project 649.sav; English White 2, all 8 badges, Hall of Fame recorded, checksums valid. 649 shiny 6V level 99 species validated by generator. All optional postgame events and in-game load still require testing. Offline modified save only.' > save-output/README.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: white2-verified-postgame-save
+          path: save-output/
+          if-no-files-found: error
+          retention-days: 14
+
+  build-seeded-overlay:
+    needs: build-save-tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: white2-verified-postgame-save
+          path: save-output
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          accept-android-sdk-licenses: true
+      - name: Install Android build components
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.0.13004108' 'cmake;3.22.1'
+      - name: Check out pinned melonDS source
+        run: |
+          git clone --recurse-submodules https://github.com/rafaelvcaetano/melonDS-android.git melonDS-android
+          git -C melonDS-android checkout --detach 909647ba95ce903797e0112fedae570732bfd9cc
+          git -C melonDS-android submodule update --init --recursive
+      - name: Compile private-package installer without commercial ROM
+        env:
+          MELONDS_SOURCE_DIR: melonDS-android
+          ALLOW_MISSING_ROM: '1'
+          POKEMON_PRIVATE_RELEASE: '1'
+        run: |
+          export POKEMON_COMPLETED_SAVE_PATH="$GITHUB_WORKSPACE/save-output/completed.sav"
+          export POKEMON_COMPLETED_SAVE_SHA256="$(sha256sum "$POKEMON_COMPLETED_SAVE_PATH" | cut -d' ' -f1)"
+          python3 scripts/apply_overlay.py
+          (cd melonDS-android && bash ./gradlew :app:assembleGitHubProdDebug)
+          mkdir -p seeded-output
+          cp melonDS-android/app/build/outputs/apk/gitHubProd/debug/app-gitHub-prod-debug.apk seeded-output/seeded-source-only.apk
+          python3 - <<'PY'
+          import os, hashlib, zipfile
+          with zipfile.ZipFile("seeded-output/seeded-source-only.apk") as z:
+              assert z.testzip() is None
+              assert "assets/bundled/pokemon_white2.nds" not in z.namelist()
+              assert hashlib.sha256(z.read("assets/bundled/completed.sav")).hexdigest() == os.environ["POKEMON_COMPLETED_SAVE_SHA256"]
+              assert any(n.startswith("lib/arm64-v8a/") for n in z.namelist())
+              assert not any(n.startswith("lib/x86_64/") for n in z.namelist())
+          PY
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging seeded-output/seeded-source-only.apk | grep "^package: name='org.syun.pokemonw2.audiofixed' versionCode='6' versionName='1.0.5 GH'"
+          sha256sum seeded-output/seeded-source-only.apk > seeded-output/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: white2-v105-seeded-source-only
+          path: seeded-output/
+          if-no-files-found: error
+          retention-days: 14
