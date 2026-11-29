@@ -24,6 +24,11 @@ jobs:
           git -C "$RUNNER_TEMP/PKHeX" checkout --detach 4d7d8c73fb18dbb01d1bc039ab7ac5956fe15b0d
       - name: Compile the save enhancement tool
         run: dotnet build tools/CompletedSave/CompletedSave.csproj -c Release -p:PKHeXSource="$RUNNER_TEMP/PKHeX"
+      - name: Exercise 649-species save serialization (synthetic test only)
+        run: |
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- --synthetic-test-seed "$RUNNER_TEMP/test-seed.sav"
+          dotnet run --project tools/CompletedSave -c Release --no-build -p:PKHeXSource="$RUNNER_TEMP/PKHeX" -- "$RUNNER_TEMP/test-seed.sav" "$RUNNER_TEMP/test-output.sav"
+          test "$(stat -c %s "$RUNNER_TEMP/test-output.sav")" = 524288
       - name: Check build scripts
         run: |
           python3 -m py_compile scripts/apply_overlay.py
