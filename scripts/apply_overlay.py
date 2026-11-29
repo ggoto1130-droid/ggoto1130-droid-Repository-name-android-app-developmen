@@ -80,12 +80,12 @@ def main() -> None:
     release_build = os.environ.get("POKEMON_PRIVATE_RELEASE") == "1"
     package_id = "org.syun.pokemonw2.audiofixed" if release_build else "org.syun.pokemonw2.standalone"
     gradle, changed_id = re.subn(r'applicationId\s*=\s*"[^"]+"', f'applicationId = "{package_id}"', gradle, count=1)
-    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 5', gradle, count=1)
-    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.4"', gradle, count=1)
+    gradle, changed_version_code = re.subn(r'versionCode\s*=\s*AppConfig\.versionCode', 'versionCode = 6', gradle, count=1)
+    gradle, changed_version_name = re.subn(r'versionName\s*=\s*AppConfig\.versionName', 'versionName = "1.0.5"', gradle, count=1)
     gradle, changed_debug_suffix = re.subn(r'(?m)^\s+applicationIdSuffix\s*=\s*"\.dev"\s*\n', '', gradle, count=1)
     # Source-only CI runs on x86_64 virtual Android devices. Keep ARM64-only
     # release builds for the physical Pixel 8 and never mix QA and private assets.
-    qa_build = os.environ.get("ALLOW_MISSING_ROM") == "1" and not os.environ.get("POKEMON_ROM_PATH")
+    qa_build = not release_build and os.environ.get("ALLOW_MISSING_ROM") == "1" and not os.environ.get("POKEMON_ROM_PATH")
     abi_filter = 'abiFilters.addAll(listOf("arm64-v8a", "x86_64"))' if qa_build else 'abiFilters.add("arm64-v8a")'
     gradle, changed_abis = re.subn(
         r'abiFilters\.addAll\(listOf\("arm64-v8a", "x86_64"\)\)',
@@ -282,30 +282,39 @@ def main() -> None:
         asset_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(rom, asset_target)
         print("Added user-provided game image to this private build workspace.")
-        # A private, independently verified clear-save is optional. Never upload it
-        # to this public source repository and never install an unverified seed.
-        save_path = os.environ.get("POKEMON_COMPLETED_SAVE_PATH")
-        if save_path:
-            save = Path(save_path)
-            expected_save_hash = os.environ.get("POKEMON_COMPLETED_SAVE_SHA256", "").lower()
-            if not re.fullmatch(r"[0-9a-f]{64}", expected_save_hash):
-                raise SystemExit("Set POKEMON_COMPLETED_SAVE_SHA256 to the verified save hash")
-            if not save.is_file() or save.stat().st_size != 524_288:
-                raise SystemExit("White 2 raw save must be exactly 524288 bytes")
-            if hashlib.sha256(save.read_bytes()).hexdigest() != expected_save_hash:
-                raise SystemExit("Completed save SHA-256 mismatch")
-            shutil.copy2(save, asset_target.parent / "completed.sav")
-            # The launcher has no access to the user's other apps. Use the exact
-            # same app-private external directory and filename as melonDS.
-            replace_once(
-                launcher_path,
-                "withContext(Dispatchers.IO) { ensureGameImage() }",
-                "withContext(Dispatchers.IO) { ensureGameImage(); installCompletedSave() }",
-            )
-            replace_once(
-                launcher_path,
-                "    private fun hasValidHeader(file: File): Boolean = try {",
-                """    private fun installCompletedSave() {
+    elif os.environ.get("ALLOW_MISSING_ROM") == "1":
+        print("Building a source-check APK without a game image; it is not playable.")
+    else:
+        raise SystemExit("Set POKEMON_ROM_PATH to the private game image. The ROM is never added to this repository.")
+
+    # Allow a ROM-free CI APK to compile and test the actual save installer.
+    # Commercial ROM bytes are attached only in the owner's private packaging step.
+    asset_target = UPSTREAM / "app/src/main/assets/bundled/pokemon_white2.nds"
+    asset_target.parent.mkdir(parents=True, exist_ok=True)
+    # A private, independently verified clear-save is optional. Never upload it
+    # to this public source repository and never install an unverified seed.
+    save_path = os.environ.get("POKEMON_COMPLETED_SAVE_PATH")
+    if save_path:
+        save = Path(save_path)
+        expected_save_hash = os.environ.get("POKEMON_COMPLETED_SAVE_SHA256", "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_save_hash):
+            raise SystemExit("Set POKEMON_COMPLETED_SAVE_SHA256 to the verified save hash")
+        if not save.is_file() or save.stat().st_size != 524_288:
+            raise SystemExit("White 2 raw save must be exactly 524288 bytes")
+        if hashlib.sha256(save.read_bytes()).hexdigest() != expected_save_hash:
+            raise SystemExit("Completed save SHA-256 mismatch")
+        shutil.copy2(save, asset_target.parent / "completed.sav")
+        # The launcher has no access to the user's other apps. Use the exact
+        # same app-private external directory and filename as melonDS.
+        replace_once(
+            launcher_path,
+            "withContext(Dispatchers.IO) { ensureGameImage() }",
+            "withContext(Dispatchers.IO) { ensureGameImage(); installCompletedSave() }",
+        )
+        replace_once(
+            launcher_path,
+            "    private fun hasValidHeader(file: File): Boolean = try {",
+            """    private fun installCompletedSave() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(this)
         val marker = "pokemon_completed_save_" + "{expected_save_hash}"
         if (preferences.getBoolean(marker, false)) return
@@ -338,11 +347,8 @@ def main() -> None:
     }
 
     private fun hasValidHeader(file: File): Boolean = try {""".replace("{expected_save_hash}", expected_save_hash),
-            )
-    elif os.environ.get("ALLOW_MISSING_ROM") == "1":
-        print("Building a source-check APK without a game image; it is not playable.")
-    else:
-        raise SystemExit("Set POKEMON_ROM_PATH to the private game image. The ROM is never added to this repository.")
+        )
+
 
 
 if __name__ == "__main__":
