@@ -4,7 +4,7 @@ set -euo pipefail
 REPOSITORY_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UPSTREAM_DIR="${MELONDS_SOURCE_DIR:-$REPOSITORY_ROOT/melonDS-android}"
 UPSTREAM_COMMIT="909647ba95ce903797e0112fedae570732bfd9cc"
-EXPECTED_SIGNER="09fede5bf18911ea87a5acb1bc1bcc2bac724a8b317e96695fc534b3c9b01a14"
+EXPECTED_SIGNER="51536aa58450ee2218b6cea8cf9acde14141c2488d6fb0525e5e585024b7fa06"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 BUILD_TOOLS="${SDK}/build-tools/36.0.0"
 
@@ -48,7 +48,7 @@ git -C "$UPSTREAM_DIR" fetch --recurse-submodules origin "$UPSTREAM_COMMIT"
 git -C "$UPSTREAM_DIR" checkout --detach "$UPSTREAM_COMMIT"
 git -C "$UPSTREAM_DIR" submodule update --init --recursive
 
-MELONDS_SOURCE_DIR="$UPSTREAM_DIR" python3 "$REPOSITORY_ROOT/scripts/apply_overlay.py"
+POKEMON_PRIVATE_RELEASE=1 MELONDS_SOURCE_DIR="$UPSTREAM_DIR" python3 "$REPOSITORY_ROOT/scripts/apply_overlay.py"
 
 # Keep signing credentials out of the repository and remove the temporary properties.
 umask 077
@@ -90,9 +90,9 @@ if [[ ! -s "$APK_PATH" ]]; then
   exit 1
 fi
 "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK_PATH" > "$UPSTREAM_DIR/apk-signature-verification.txt"
-grep -Fq "Signer #1 certificate SHA-256 digest: $EXPECTED_SIGNER" "$UPSTREAM_DIR/apk-signature-verification.txt" || { echo "Signing certificate differs from v1.0.2; refusing release." >&2; exit 1; }
+grep -Fq "Signer #1 certificate SHA-256 digest: $EXPECTED_SIGNER" "$UPSTREAM_DIR/apk-signature-verification.txt" || { echo "Signing certificate differs from installed AudioFix; refusing release." >&2; exit 1; }
 badging="$("$BUILD_TOOLS/aapt2" dump badging "$APK_PATH")"
-grep -Fq "package: name='org.syun.pokemonw2.standalone' versionCode='4' versionName='1.0.3'" <<< "$badging"
+grep -Fq "package: name='org.syun.pokemonw2.audiofixed' versionCode='5' versionName='1.0.4" <<< "$badging"
 python3 - "$APK_PATH" <<'PY'
 import hashlib, os, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as apk:
